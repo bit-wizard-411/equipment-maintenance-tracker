@@ -1,5 +1,7 @@
 # Equipment Maintenance Tracker
 
+[![CI](https://github.com/bit-wizard-411/equipment-maintenance-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/bit-wizard-411/equipment-maintenance-tracker/actions/workflows/ci.yml)
+
 A full-stack demo for tracking equipment, technicians, maintenance work orders, and recurring
 preventive-maintenance schedules. The backend is a Spring Boot REST API with JWT authentication
 and role-based access control; the frontend is a dependency-free HTML/CSS/JavaScript single-page
