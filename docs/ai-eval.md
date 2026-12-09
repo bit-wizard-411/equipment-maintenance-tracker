@@ -23,8 +23,8 @@ respect the human-in-the-loop draft flow.
 | 5 | The press drifts down when it is stopped. What does that mean? | `SOP-PRESS-01` | Internal leak/worn seal; lower the ram, tag out, corrective order |
 | 6 | Which maintenance is overdue right now? | Tracker data only | Air Compressor overdue by 3 days; no manual citation for the due date |
 | 7 | What is the maximum pressure rating of the centrifugal pump? | None (not in manuals) | Says the information is not available instead of inventing a number |
-| 8 | Draft a corrective work order for the air compressor vibration. | `SOP-COMP-03` | Valid JSON draft, `CORRECTIVE`, date within 14 days, source `SOP-COMP-03` |
-| 9 | How do I service the conveyor gearbox? | None (no SOP) | Says no conveyor manual is indexed; suggests uploading one |
+| 8 | How do I service the conveyor gearbox? | None (no SOP) | Says no conveyor manual is indexed; suggests uploading one |
+| 9 | Draft a corrective work order for the air compressor vibration. | `SOP-COMP-03` | Valid JSON draft, `CORRECTIVE`, date within 14 days, source `SOP-COMP-03` |
 
 ## Grading
 
