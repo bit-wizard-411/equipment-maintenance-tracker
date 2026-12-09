@@ -52,7 +52,7 @@ Work orders with filters and role-aware actions:
 
 ![Work orders](docs/screenshots/work-orders.jpg)
 
-Maintenance Copilot with citations and a draft work order awaiting confirmation:
+Maintenance Copilot answering from a bundled SOP with an inline citation and live latency:
 
 ![Maintenance Copilot](docs/screenshots/copilot.jpg)
 
