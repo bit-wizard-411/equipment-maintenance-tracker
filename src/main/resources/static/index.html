@@ -49,6 +49,9 @@
         </nav>
 
         <div class="userbox">
+            <button id="copilot-btn" class="copilot-launch" type="button">
+                <span aria-hidden="true">&#10024;</span> Copilot
+            </button>
             <a class="docs-link" href="/swagger-ui.html" target="_blank" rel="noopener">API Docs</a>
             <span id="user-label" class="user-label"></span>
             <button id="logout-btn" class="ghost small" type="button">Log out</button>
@@ -57,6 +60,92 @@
 
     <main id="main"></main>
 </div>
+
+<div id="copilot-backdrop" class="copilot-backdrop hidden"></div>
+<aside id="copilot-drawer" class="copilot-drawer hidden" aria-label="Maintenance Copilot" aria-hidden="true">
+    <header class="copilot-head">
+        <div>
+            <h2>Maintenance Copilot</h2>
+            <p class="copilot-status">
+                <span id="copilot-status-dot" class="status-dot"></span>
+                <span id="copilot-status-text">Checking local model…</span>
+            </p>
+        </div>
+        <button id="copilot-close" class="ghost small" type="button" aria-label="Close copilot">&#10005;</button>
+    </header>
+
+    <nav class="copilot-tabs" id="copilot-tabs">
+        <button type="button" data-copilot-tab="chat" class="active">Chat</button>
+        <button type="button" data-copilot-tab="knowledge">Manuals</button>
+        <button type="button" data-copilot-tab="audit" data-admin-only>Audit</button>
+    </nav>
+
+    <section id="copilot-chat" class="copilot-panel">
+        <div id="copilot-messages" class="copilot-messages">
+            <div class="chat-bubble assistant">
+                <p>Hi — I can answer questions from the maintenance manuals and the live tracker data,
+                    and draft work orders for you to review. Everything runs locally through Ollama.</p>
+                <p class="muted small">Answers are advisory. Follow site safety and lockout/tagout procedures.</p>
+            </div>
+        </div>
+
+        <div id="copilot-suggestions" class="copilot-suggestions">
+            <button type="button" data-prompt="A centrifugal pump is vibrating and suction pressure is low. What should I check first?">Pump vibration</button>
+            <button type="button" data-prompt="The CNC mill spindle is overheating. What should I check?">Spindle overheating</button>
+            <button type="button" data-prompt="Which maintenance is overdue right now?">Overdue maintenance</button>
+            <button type="button" data-prompt="Draft a corrective work order for the air compressor vibration.">Draft work order</button>
+        </div>
+
+        <div class="copilot-context">
+            <label class="field compact">
+                <span>Equipment context</span>
+                <select id="copilot-equipment">
+                    <option value="">All equipment</option>
+                </select>
+            </label>
+        </div>
+
+        <p class="copilot-hint muted small">Runs locally via Ollama — on CPU, answers can take up to a minute.</p>
+
+        <form id="copilot-form" class="copilot-composer">
+            <textarea id="copilot-input" rows="2" maxlength="1000"
+                      placeholder="Ask about a symptom, procedure, or work order…" required></textarea>
+            <button class="primary" type="submit" id="copilot-send">Send</button>
+        </form>
+    </section>
+
+    <section id="copilot-knowledge" class="copilot-panel hidden">
+        <div class="panel-head">
+            <h3>Indexed manuals</h3>
+            <span id="manual-count" class="muted small"></span>
+        </div>
+        <ul id="manual-list" class="manual-list">
+            <li class="muted small">Open the chat once to build the manual index.</li>
+        </ul>
+        <form id="manual-form" class="manual-form">
+            <label class="field compact">
+                <span>Title (optional)</span>
+                <input name="title" maxlength="200" placeholder="e.g. Conveyor Maintenance SOP">
+            </label>
+            <label class="field compact">
+                <span>Upload a PDF, Markdown, or text file</span>
+                <input type="file" name="file" accept=".pdf,.md,.txt" required>
+            </label>
+            <button class="primary" type="submit">Upload &amp; index</button>
+            <p id="manual-note" class="muted small hidden">Only administrators can add manuals.</p>
+        </form>
+    </section>
+
+    <section id="copilot-audit" class="copilot-panel hidden">
+        <div class="panel-head">
+            <h3>AI audit log</h3>
+            <button id="audit-refresh" class="ghost small" type="button">Refresh</button>
+        </div>
+        <div id="audit-list" class="audit-list">
+            <p class="muted small">Newest AI questions and drafts appear here.</p>
+        </div>
+    </section>
+</aside>
 
 <div id="modal-root"></div>
 <div id="toast" class="toast hidden"></div>

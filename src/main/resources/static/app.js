@@ -177,6 +177,7 @@ function logout() {
     localStorage.removeItem('mt.token');
     localStorage.removeItem('mt.user');
     closeModal();
+    closeCopilot();
     showLogin();
 }
 
@@ -188,6 +189,11 @@ function showApp() {
         : '';
     document.querySelectorAll('#tabs button').forEach(button =>
         button.classList.toggle('active', button.dataset.view === state.view));
+    document.querySelectorAll('[data-admin-only]').forEach(element =>
+        element.classList.toggle('hidden', !isAdmin()));
+    $('#manual-form').classList.toggle('hidden', !isAdmin());
+    $('#manual-note').classList.toggle('hidden', isAdmin());
+    populateCopilotEquipment();
 }
 
 function showLogin() {
@@ -801,6 +807,24 @@ function bindEvents() {
     $('#logout-btn').addEventListener('click', logout);
     document.querySelectorAll('#tabs button').forEach(button =>
         button.addEventListener('click', () => setView(button.dataset.view)));
+
+    $('#copilot-btn').addEventListener('click', openCopilot);
+    $('#copilot-close').addEventListener('click', closeCopilot);
+    $('#copilot-backdrop').addEventListener('click', closeCopilot);
+    $('#copilot-form').addEventListener('submit', handleCopilotSubmit);
+    document.querySelectorAll('#copilot-tabs button').forEach(button =>
+        button.addEventListener('click', () => setCopilotTab(button.dataset.copilotTab)));
+    $('#copilot-suggestions').addEventListener('click', event => {
+        const button = event.target.closest('button[data-prompt]');
+        if (button) sendCopilotQuestion(button.dataset.prompt);
+    });
+    $('#manual-form').addEventListener('submit', handleManualUpload);
+    $('#audit-refresh').addEventListener('click', loadAudit);
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !$('#copilot-drawer').classList.contains('hidden')) {
+            closeCopilot();
+        }
+    });
 }
 
 async function init() {
@@ -822,3 +846,454 @@ async function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+/* ------------------------------------------------------------------ */
+/* Maintenance Copilot                                                 */
+/* ------------------------------------------------------------------ */
+
+const copilot = {
+    tab: 'chat',
+    busy: false,
+    status: null,
+};
+
+function openCopilot() {
+    $('#copilot-drawer').classList.remove('hidden');
+    $('#copilot-drawer').setAttribute('aria-hidden', 'false');
+    $('#copilot-backdrop').classList.remove('hidden');
+    populateCopilotEquipment();
+    setCopilotTab(copilot.tab);
+    loadCopilotStatus();
+    setTimeout(() => $('#copilot-input').focus(), 50);
+}
+
+function closeCopilot() {
+    $('#copilot-drawer').classList.add('hidden');
+    $('#copilot-drawer').setAttribute('aria-hidden', 'true');
+    $('#copilot-backdrop').classList.add('hidden');
+}
+
+function populateCopilotEquipment() {
+    const select = $('#copilot-equipment');
+    if (!select) return;
+    const current = select.value;
+    const options = ['<option value="">All equipment</option>']
+        .concat(state.equipment.map(equipment =>
+            `<option value="${equipment.id}">${esc(equipment.name)}</option>`));
+    select.innerHTML = options.join('');
+    select.value = current;
+}
+
+function setCopilotTab(tab) {
+    if (tab === 'audit' && !isAdmin()) tab = 'chat';
+    copilot.tab = tab;
+    document.querySelectorAll('#copilot-tabs button').forEach(button =>
+        button.classList.toggle('active', button.dataset.copilotTab === tab));
+    const panels = { chat: '#copilot-chat', knowledge: '#copilot-knowledge', audit: '#copilot-audit' };
+    Object.entries(panels).forEach(([name, selector]) =>
+        $(selector).classList.toggle('hidden', name !== tab));
+
+    if (tab === 'knowledge') loadManuals();
+    if (tab === 'audit') loadAudit();
+}
+
+async function loadCopilotStatus() {
+    const dot = $('#copilot-status-dot');
+    const text = $('#copilot-status-text');
+    dot.className = 'status-dot';
+    text.textContent = 'Checking local model…';
+    try {
+        const status = await api('/ai/status');
+        copilot.status = status;
+        text.title = status.message || '';
+        if (!status.enabled) {
+            dot.classList.add('offline');
+            text.textContent = 'Copilot disabled';
+        } else if (!status.available) {
+            dot.classList.add('offline');
+            text.textContent = 'Ollama offline';
+        } else {
+            dot.classList.add('online');
+            const manuals = status.manualCount === 1 ? '1 manual' : `${status.manualCount} manuals`;
+            text.textContent = `${status.chatModel} · ${manuals}`;
+        }
+    } catch (error) {
+        dot.classList.add('offline');
+        text.textContent = 'Status unavailable';
+        text.title = error.message;
+    }
+}
+
+function handleCopilotSubmit(event) {
+    event.preventDefault();
+    sendCopilotQuestion($('#copilot-input').value);
+}
+
+function scrollChat() {
+    const messages = $('#copilot-messages');
+    messages.scrollTop = messages.scrollHeight;
+}
+
+function addChatBubble(role, text) {
+    const bubble = document.createElement('div');
+    bubble.className = `chat-bubble ${role}`;
+    if (text !== undefined) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = text;
+        bubble.appendChild(paragraph);
+    }
+    $('#copilot-messages').appendChild(bubble);
+    scrollChat();
+    return bubble;
+}
+
+function addTypingBubble() {
+    const bubble = addChatBubble('assistant');
+    bubble.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+    return bubble;
+}
+
+function formatLatency(ms) {
+    if (typeof ms !== 'number') return '';
+    return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+function citationChips(citations) {
+    const container = document.createElement('div');
+    container.className = 'citation-chips';
+    (citations || []).forEach(citation => {
+        const chip = document.createElement('span');
+        chip.className = 'citation-chip';
+        chip.textContent = citation.page
+            ? `${citation.source}, p.${citation.page}`
+            : citation.source;
+        chip.title = citation.snippet || '';
+        container.appendChild(chip);
+    });
+    return container;
+}
+
+async function sendCopilotQuestion(rawQuestion) {
+    const question = String(rawQuestion || '').trim();
+    if (!question || copilot.busy) return;
+
+    copilot.busy = true;
+    $('#copilot-send').disabled = true;
+    $('#copilot-input').value = '';
+
+    addChatBubble('user', question);
+    const typing = addTypingBubble();
+
+    const equipmentId = $('#copilot-equipment').value || null;
+    const payload = { question, equipmentId: equipmentId ? Number(equipmentId) : null };
+
+    try {
+        const answer = await api('/ai/ask', { method: 'POST', body: payload });
+        typing.remove();
+        renderCopilotAnswer(question, equipmentId, answer);
+    } catch (error) {
+        typing.remove();
+        addChatBubble('assistant error-bubble', error.message);
+    } finally {
+        copilot.busy = false;
+        $('#copilot-send').disabled = false;
+        scrollChat();
+    }
+}
+
+function renderCopilotAnswer(question, equipmentId, data) {
+    const bubble = addChatBubble('assistant');
+    const paragraph = document.createElement('p');
+    paragraph.textContent = data.answer || '(The model returned an empty answer.)';
+    bubble.appendChild(paragraph);
+
+    const meta = document.createElement('div');
+    meta.className = 'chat-meta';
+    if (data.citations && data.citations.length) {
+        meta.appendChild(citationChips(data.citations));
+    } else {
+        const none = document.createElement('span');
+        none.className = 'muted small';
+        none.textContent = 'No matching manual excerpt.';
+        meta.appendChild(none);
+    }
+    const latency = document.createElement('span');
+    latency.className = 'copilot-latency';
+    latency.textContent = `${data.model || 'local model'} · ${formatLatency(data.latencyMs)}`;
+    meta.appendChild(latency);
+    bubble.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'chat-actions';
+    const draftButton = document.createElement('button');
+    draftButton.type = 'button';
+    draftButton.textContent = 'Draft work order';
+    draftButton.addEventListener('click', () => requestDraft(question, equipmentId, bubble));
+    actions.appendChild(draftButton);
+    bubble.appendChild(actions);
+    scrollChat();
+}
+
+async function requestDraft(question, equipmentId, anchorBubble) {
+    if (copilot.busy) return;
+    copilot.busy = true;
+    const typing = addTypingBubble();
+    try {
+        const draft = await api('/ai/draft-work-order', {
+            method: 'POST',
+            body: { request: question, equipmentId: equipmentId ? Number(equipmentId) : null },
+        });
+        typing.remove();
+        renderDraftCard(anchorBubble, draft);
+    } catch (error) {
+        typing.remove();
+        addChatBubble('assistant error-bubble', error.message);
+    } finally {
+        copilot.busy = false;
+        scrollChat();
+    }
+}
+
+function renderDraftCard(anchorBubble, draft) {
+    const card = document.createElement('div');
+    card.className = 'draft-card';
+
+    const heading = document.createElement('h4');
+    heading.textContent = 'Draft work order — review before creating';
+    card.appendChild(heading);
+
+    const equipmentField = document.createElement('label');
+    equipmentField.className = 'field compact';
+    const equipmentLabel = document.createElement('span');
+    equipmentLabel.textContent = 'Equipment';
+    const equipmentSelect = document.createElement('select');
+    equipmentSelect.innerHTML = ['<option value="">— Choose equipment —</option>']
+        .concat(state.equipment.map(equipment =>
+            `<option value="${equipment.id}">${esc(equipment.name)}</option>`))
+        .join('');
+    equipmentSelect.value = draft.equipmentId ? String(draft.equipmentId) : '';
+    equipmentField.append(equipmentLabel, equipmentSelect);
+    card.appendChild(equipmentField);
+
+    const typeField = document.createElement('label');
+    typeField.className = 'field compact';
+    const typeLabel = document.createElement('span');
+    typeLabel.textContent = 'Type';
+    const typeSelect = document.createElement('select');
+    typeSelect.innerHTML = optionsHtml(RECORD_TYPES, draft.type);
+    typeField.append(typeLabel, typeSelect);
+    card.appendChild(typeField);
+
+    const dateField = document.createElement('label');
+    dateField.className = 'field compact';
+    const dateLabel = document.createElement('span');
+    dateLabel.textContent = 'Scheduled date';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.value = draft.scheduledDate || todayIso();
+    dateField.append(dateLabel, dateInput);
+    card.appendChild(dateField);
+
+    const descriptionField = document.createElement('label');
+    descriptionField.className = 'field compact';
+    const descriptionLabel = document.createElement('span');
+    descriptionLabel.textContent = 'Description';
+    const descriptionInput = document.createElement('textarea');
+    descriptionInput.rows = 3;
+    descriptionInput.maxLength = 500;
+    descriptionInput.value = draft.description || '';
+    descriptionField.append(descriptionLabel, descriptionInput);
+    card.appendChild(descriptionField);
+
+    const source = document.createElement('div');
+    source.className = 'draft-line muted small';
+    source.textContent = draft.source ? `Grounded in ${draft.source}` : 'No manual source cited';
+    card.appendChild(source);
+
+    if (draft.citations && draft.citations.length) {
+        const meta = document.createElement('div');
+        meta.className = 'chat-meta';
+        meta.appendChild(citationChips(draft.citations));
+        card.appendChild(meta);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'draft-actions';
+    const createButton = document.createElement('button');
+    createButton.type = 'button';
+    createButton.className = 'primary small';
+    createButton.textContent = 'Create work order';
+    const dismissButton = document.createElement('button');
+    dismissButton.type = 'button';
+    dismissButton.className = 'ghost small';
+    dismissButton.textContent = 'Discard';
+    actions.append(createButton, dismissButton);
+    card.appendChild(actions);
+
+    dismissButton.addEventListener('click', () => card.remove());
+    createButton.addEventListener('click', async () => {
+        const selectedEquipment = equipmentSelect.value;
+        if (!selectedEquipment) {
+            toast('Choose the equipment for this work order', true);
+            return;
+        }
+        createButton.disabled = true;
+        try {
+            const created = await api('/maintenance-records', {
+                method: 'POST',
+                body: {
+                    equipmentId: Number(selectedEquipment),
+                    type: typeSelect.value,
+                    status: 'SCHEDULED',
+                    scheduledDate: dateInput.value || todayIso(),
+                    description: descriptionInput.value,
+                },
+            });
+            card.innerHTML = '';
+            const done = document.createElement('p');
+            done.textContent = `Work order #${created.id} created and scheduled.`;
+            card.appendChild(done);
+            const view = document.createElement('button');
+            view.type = 'button';
+            view.className = 'ghost small';
+            view.textContent = 'View work orders';
+            view.addEventListener('click', () => {
+                closeCopilot();
+                setView('records');
+            });
+            card.appendChild(view);
+            toast(`Work order #${created.id} created`);
+            await refresh();
+        } catch (error) {
+            toast(error.message, true);
+            createButton.disabled = false;
+        }
+    });
+
+    anchorBubble.appendChild(card);
+    scrollChat();
+}
+
+async function loadManuals() {
+    const list = $('#manual-list');
+    list.innerHTML = '<li class="muted small">Loading…</li>';
+    try {
+        const manuals = await api('/ai/manuals');
+        $('#manual-count').textContent = manuals.length === 1 ? '1 manual' : `${manuals.length} manuals`;
+        if (!manuals.length) {
+            list.innerHTML = '<li class="muted small">No manuals indexed yet. Upload one, or ask a question to build the bundled SOP index.</li>';
+            return;
+        }
+        list.innerHTML = '';
+        manuals.forEach(manual => {
+            const item = document.createElement('li');
+            const title = document.createElement('div');
+            title.className = 'manual-title';
+            title.textContent = manual.title;
+            const meta = document.createElement('div');
+            meta.className = 'manual-meta';
+            meta.textContent = `${manual.filename} · ${manual.chunkCount} sections · ${manual.uploadedBy || 'system'}`;
+            item.append(title, meta);
+            list.appendChild(item);
+        });
+    } catch (error) {
+        list.innerHTML = '';
+        const item = document.createElement('li');
+        item.className = 'muted small';
+        item.textContent = error.message;
+        list.appendChild(item);
+    }
+}
+
+async function handleManualUpload(event) {
+    event.preventDefault();
+    if (!isAdmin()) return;
+
+    const form = event.target;
+    const fileInput = form.elements.file;
+    if (!fileInput.files || !fileInput.files.length) {
+        toast('Choose a manual file first', true);
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    const title = form.elements.title.value.trim();
+    if (title) formData.append('title', title);
+
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    button.textContent = 'Embedding locally…';
+
+    try {
+        const response = await fetch('/api/ai/manuals', {
+            method: 'POST',
+            headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+            body: formData,
+        });
+        if (response.status === 401 && state.token) {
+            logout();
+            throw new Error('Your session expired. Please sign in again.');
+        }
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(data && data.message ? data.message : `Upload failed (${response.status})`);
+        }
+        toast(`Indexed ${data.chunkCount} sections from ${data.title}`);
+        form.reset();
+        await loadManuals();
+        await loadCopilotStatus();
+    } catch (error) {
+        toast(error.message, true);
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Upload & index';
+    }
+}
+
+async function loadAudit() {
+    const list = $('#audit-list');
+    list.innerHTML = '<p class="muted small">Loading…</p>';
+    try {
+        const page = await api('/ai/audit?size=25&sort=createdAt,desc');
+        if (!page.content.length) {
+            list.innerHTML = '<p class="muted small">No AI activity yet.</p>';
+            return;
+        }
+        list.innerHTML = '';
+        page.content.forEach(entry => {
+            const item = document.createElement('div');
+            item.className = 'audit-item';
+
+            const head = document.createElement('div');
+            head.className = 'audit-head';
+            const who = document.createElement('span');
+            who.textContent = `${entry.username} · ${pretty(entry.action)}`;
+            const when = document.createElement('span');
+            when.textContent = new Date(entry.createdAt).toLocaleString();
+            head.append(who, when);
+
+            const question = document.createElement('div');
+            question.className = 'audit-question';
+            question.textContent = entry.question;
+
+            const answer = document.createElement('div');
+            answer.className = 'audit-answer';
+            answer.textContent = entry.answer || '';
+
+            item.append(head, question, answer);
+
+            const citations = document.createElement('div');
+            citations.className = 'audit-citations';
+            citations.textContent = `${entry.citations || 'no citations'} · ${entry.model} · ${formatLatency(entry.latencyMs)}`;
+            item.appendChild(citations);
+            list.appendChild(item);
+        });
+    } catch (error) {
+        list.innerHTML = '';
+        const item = document.createElement('p');
+        item.className = 'muted small';
+        item.textContent = error.message;
+        list.appendChild(item);
+    }
+}

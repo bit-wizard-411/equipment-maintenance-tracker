@@ -14,5 +14,7 @@ public interface EquipmentRepository extends JpaRepository<Equipment, Long> {
 
     Page<Equipment> findByStatus(EquipmentStatus status, Pageable pageable);
 
+    long countByStatus(EquipmentStatus status);
+
     Page<Equipment> findByNameContainingIgnoreCase(String name, Pageable pageable);
 }

@@ -47,6 +47,11 @@ public class SecurityConfig {
                         .requestMatchers("/api/test").permitAll()
                         .requestMatchers(PUBLIC_DOCS).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/register").permitAll()
+                        // AI copilot: technicians and admins can ask and draft; only admins manage manuals and audit.
+                        .requestMatchers(HttpMethod.POST, "/api/ai/ask", "/api/ai/draft-work-order")
+                        .hasAnyRole("ADMIN", "TECHNICIAN")
+                        .requestMatchers(HttpMethod.POST, "/api/ai/manuals").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/ai/audit").hasRole("ADMIN")
                         // Technicians may create and update work orders.
                         .requestMatchers(HttpMethod.POST, "/api/maintenance-records").hasAnyRole("ADMIN", "TECHNICIAN")
                         .requestMatchers(HttpMethod.PUT, "/api/maintenance-records/**").hasAnyRole("ADMIN", "TECHNICIAN")
